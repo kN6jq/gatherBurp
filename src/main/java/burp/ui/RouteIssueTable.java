@@ -2,6 +2,7 @@ package burp.ui;
 
 import burp.IHttpRequestResponse;
 import burp.IMessageEditor;
+import burp.utils.TableSelectionUtils;
 
 import javax.swing.*;
 import javax.swing.table.TableColumnModel;
@@ -22,10 +23,10 @@ public class RouteIssueTable extends JTable {
         columnModel.getColumn(1).setMinWidth(100);
         columnModel.getColumn(1).setMaxWidth(150);
         columnModel.getColumn(3).setMaxWidth(50);
+        TableSelectionUtils.bindRowSelection(this, this::showEntry);
     }
 
-    @Override
-    public void changeSelection(int row, int col, boolean toggle, boolean extend) {
+    private void showEntry(int row) {
         if (row < 0 || row >= getRowCount()) {
             return;
         }
@@ -42,13 +43,12 @@ public class RouteIssueTable extends JTable {
         if (message == null) {
             return;
         }
+        RouteUI.setCurrentlyDisplayedItem(message);
         if (requestEditor != null) {
             requestEditor.setMessage(message.getRequest(), true);
         }
         if (responseEditor != null) {
             responseEditor.setMessage(message.getResponse() == null ? new byte[0] : message.getResponse(), false);
         }
-        RouteUI.setCurrentlyDisplayedItem(message);
-        super.changeSelection(row, col, toggle, extend);
     }
 }
