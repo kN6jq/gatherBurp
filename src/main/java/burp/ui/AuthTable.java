@@ -2,6 +2,7 @@ package burp.ui;
 
 import burp.IHttpRequestResponse;
 import burp.IMessageEditor;
+import burp.utils.TableSelectionUtils;
 
 import javax.swing.*;
 import javax.swing.table.TableColumnModel;
@@ -20,10 +21,10 @@ public class AuthTable extends JTable {
         TableColumnModel columnModel = getColumnModel();
         columnModel.getColumn(0).setMaxWidth(50);
         columnModel.getColumn(4).setMaxWidth(50);
+        TableSelectionUtils.bindRowSelection(this, this::showEntry);
     }
 
-    @Override
-    public void changeSelection(int row, int col, boolean toggle, boolean extend) {
+    private void showEntry(int row) {
         if (row < 0 || row >= getRowCount()) {
             return;
         }
@@ -40,13 +41,12 @@ public class AuthTable extends JTable {
         if (message == null) {
             return;
         }
+        AuthUI.setCurrentlyDisplayedItem(message);
         if (requestEditor != null) {
             requestEditor.setMessage(message.getRequest(), true);
         }
         if (responseEditor != null) {
             responseEditor.setMessage(message.getResponse() == null ? new byte[0] : message.getResponse(), false);
         }
-        AuthUI.setCurrentlyDisplayedItem(message);
-        super.changeSelection(row, col, toggle, extend);
     }
 }
