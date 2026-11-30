@@ -5,6 +5,7 @@ import burp.bean.Log4jBean;
 import burp.utils.HttpMessageUtils;
 import burp.utils.I18nUtils;
 import burp.utils.JsonUtils;
+import burp.utils.TableSelectionUtils;
 import burp.utils.Utils;
 import burp.utils.UrlCacheUtil;
 import com.alibaba.fastjson.JSON;
@@ -562,10 +563,10 @@ public class Log4jUI extends AbstractScanUI {
             setAutoCreateRowSorter(true);
             TableColumnModel columnModel = getColumnModel();
             columnModel.getColumn(0).setMaxWidth(50);
+            TableSelectionUtils.bindRowSelection(this, this::showEntry);
         }
 
-        @Override
-        public void changeSelection(int rowIndex, int columnIndex, boolean toggle, boolean extend) {
+        private void showEntry(int rowIndex) {
             if (rowIndex < 0 || rowIndex >= getRowCount()) {
                 return;
             }
@@ -581,6 +582,7 @@ public class Log4jUI extends AbstractScanUI {
             if (logEntry.requestResponse == null) {
                 return;
             }
+            currentlyDisplayedItem = logEntry.requestResponse;
             if (requestEditor != null) {
                 requestEditor.setMessage(logEntry.requestResponse.getRequest(), true);
             }
@@ -591,8 +593,6 @@ public class Log4jUI extends AbstractScanUI {
                     responseEditor.setMessage(logEntry.requestResponse.getResponse(), false);
                 }
             }
-            currentlyDisplayedItem = logEntry.requestResponse;
-            super.changeSelection(rowIndex, columnIndex, toggle, extend);
         }
     }
 }
