@@ -3,6 +3,7 @@ package burp.ui;
 import burp.*;
 import burp.bean.PermBean;
 import burp.utils.I18nUtils;
+import burp.utils.TableSelectionUtils;
 import burp.utils.UrlCacheUtil;
 import burp.utils.Utils;
 
@@ -564,10 +565,10 @@ public class PermUI extends AbstractScanUI {
             super(tableModel);
             TableColumnModel columnModel = getColumnModel();
             columnModel.getColumn(0).setMaxWidth(50);
+            TableSelectionUtils.bindRowSelection(this, this::showEntry);
         }
 
-        @Override
-        public void changeSelection(int row, int col, boolean toggle, boolean extend) {
+        private void showEntry(int row) {
             if (row < 0 || row >= getRowCount()) {
                 return;
             }
@@ -583,21 +584,27 @@ public class PermUI extends AbstractScanUI {
             if (logEntry.requestResponse == null) {
                 return;
             }
-            originarequest.setMessage(logEntry.requestResponse.getRequest(), true);
-            originaresponse.setMessage(logEntry.requestResponse.getResponse() == null ? new byte[0] : logEntry.requestResponse.getResponse(), false);
             currentlyDisplayedItem = logEntry.requestResponse;
+            setEditorMessage(originarequest, logEntry.requestResponse.getRequest(), true);
+            setEditorMessage(originaresponse, logEntry.requestResponse.getResponse(), false);
             if (logEntry.lowRequestResponse == null || logEntry.noRequestResponse == null) {
-                lowpermrequest.setMessage(new byte[0], true);
-                lowpermresponse.setMessage(new byte[0], false);
-                nopermrequest.setMessage(new byte[0], true);
-                nopermresponse.setMessage(new byte[0], false);
+                setEditorMessage(lowpermrequest, new byte[0], true);
+                setEditorMessage(lowpermresponse, new byte[0], false);
+                setEditorMessage(nopermrequest, new byte[0], true);
+                setEditorMessage(nopermresponse, new byte[0], false);
             } else {
-                lowpermrequest.setMessage(logEntry.lowRequestResponse.getRequest(), true);
-                lowpermresponse.setMessage(logEntry.lowRequestResponse.getResponse() == null ? new byte[0] : logEntry.lowRequestResponse.getResponse(), false);
-                nopermrequest.setMessage(logEntry.noRequestResponse.getRequest(), true);
-                nopermresponse.setMessage(logEntry.noRequestResponse.getResponse() == null ? new byte[0] : logEntry.noRequestResponse.getResponse(), false);
+                setEditorMessage(lowpermrequest, logEntry.lowRequestResponse.getRequest(), true);
+                setEditorMessage(lowpermresponse, logEntry.lowRequestResponse.getResponse(), false);
+                setEditorMessage(nopermrequest, logEntry.noRequestResponse.getRequest(), true);
+                setEditorMessage(nopermresponse, logEntry.noRequestResponse.getResponse(), false);
             }
-            super.changeSelection(row, col, toggle, extend);
+        }
+
+        /** 编辑器可能因 Burp 回调不可用而为 null（面板降级成 JTextArea），此时跳过写入。 */
+        private void setEditorMessage(IMessageEditor editor, byte[] message, boolean isRequest) {
+            if (editor != null) {
+                editor.setMessage(message == null ? new byte[0] : message, isRequest);
+            }
         }
     }
 }
