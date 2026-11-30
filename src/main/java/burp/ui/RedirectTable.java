@@ -2,6 +2,7 @@ package burp.ui;
 
 import burp.IHttpRequestResponse;
 import burp.IMessageEditor;
+import burp.utils.TableSelectionUtils;
 
 import javax.swing.*;
 import javax.swing.table.TableColumnModel;
@@ -23,10 +24,10 @@ public class RedirectTable extends JTable {
         // "Status Code" 表头需要至少 80px 才不被截断
         columnModel.getColumn(4).setMinWidth(80);
         columnModel.getColumn(4).setMaxWidth(90);
+        TableSelectionUtils.bindRowSelection(this, this::showEntry);
     }
 
-    @Override
-    public void changeSelection(int row, int col, boolean toggle, boolean extend) {
+    private void showEntry(int row) {
         if (row < 0 || row >= getRowCount()) {
             return;
         }
@@ -43,13 +44,12 @@ public class RedirectTable extends JTable {
         if (message == null) {
             return;
         }
+        UrlRedirectUI.setCurrentlyDisplayedItem(message);
         if (requestEditor != null) {
             requestEditor.setMessage(message.getRequest(), true);
         }
         if (responseEditor != null) {
             responseEditor.setMessage(message.getResponse() == null ? new byte[0] : message.getResponse(), false);
         }
-        UrlRedirectUI.setCurrentlyDisplayedItem(message);
-        super.changeSelection(row, col, toggle, extend);
     }
 }
