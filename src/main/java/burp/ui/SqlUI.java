@@ -46,6 +46,8 @@ public class SqlUI extends AbstractScanUI {
     private static final List<SqlUIEntry> urldata = new ArrayList<>();  // urldata
     private static final List<SqlPayloadEntry> payloaddata = new ArrayList<>(); // payload
     private static final List<SqlPayloadEntry> payloaddata2 = new ArrayList<>(); // payload
+    /** 当前 URL 表选中行 id（EDT 读写），用于扫描过程中把新探测结果实时追加到右侧 payload 表。 */
+    private static int selectedUrlId = -1;
     // 开关由 EDT 复选框监听器写入、扫描线程池读取，volatile 保证可见性
     private static volatile boolean isPassiveScan; // 是否被动扫描
     private static volatile boolean isCheckCookie; // 是否检测cookie
@@ -391,18 +393,15 @@ public class SqlUI extends AbstractScanUI {
                         continue;
                     }
                     String parameterLocation = parameterLocation(para, paraName);
-                    // 轻量盲注探测（与 Cookie 分支一致，受 isBooleanBlind 总开关控制）；
-                    // 一旦该位置已经确认，跳过其它盲注形态和深度 payload。
-                    if (isBooleanBlind && !isWafProtected(logid, baseRequestResponse.getHttpService())
+                    // 单/双引号和整数参数的 -1/-0 都是基础探测，始终执行；布尔盲注开关只控制三响应比对。
+                    if (!isWafProtected(logid, baseRequestResponse.getHttpService())
                             && !isLocationConfirmed(logid, parameterLocation)) {
                         if (isIntegerParameter(paraValue)) {
                             checkNumberBasedBlind(logid, para, paraName, paraValue, url, originalLength, baselineResponseTime, originalRequestResponse);
-                            if (!isLocationConfirmed(logid, parameterLocation)
-                                    && !isWafProtected(logid, baseRequestResponse.getHttpService())
-                                    && !isScanTaskCancelled()) {
-                                checkQuoteBasedBlind(logid, para, paraName, paraValue, url, originalLength, baselineResponseTime, originalRequestResponse);
-                            }
-                        } else {
+                        }
+                        if (!isLocationConfirmed(logid, parameterLocation)
+                                && !isWafProtected(logid, baseRequestResponse.getHttpService())
+                                && !isScanTaskCancelled()) {
                             checkQuoteBasedBlind(logid, para, paraName, paraValue, url, originalLength, baselineResponseTime, originalRequestResponse);
                         }
                     }
@@ -469,15 +468,11 @@ public class SqlUI extends AbstractScanUI {
                                     JsonProcessorUtil.processWithPath(request_data, payload, isDeleteOrgin)));
                         }
                     }
-                    // 数字型盲注变异（-1/-0）：仅 isBooleanBlind 开启时构建，避免无谓解析与请求。
-                    Map<String, JsonProcessorUtil.ProcessResult> numberMinusOneResults = Collections.emptyMap();
-                    Map<String, JsonProcessorUtil.ProcessResult> numberMinusZeroResults = Collections.emptyMap();
-                    if (isBooleanBlind) {
-                        numberMinusOneResults = indexResultsByPath(
-                                JsonProcessorUtil.processWithPath(request_data, "-1", isDeleteOrgin));
-                        numberMinusZeroResults = indexResultsByPath(
-                                JsonProcessorUtil.processWithPath(request_data, "-0", isDeleteOrgin));
-                    }
+                    // 整数叶子构建 -1/-0 基础探测，布尔盲注开关只控制后续三响应比对。
+                    Map<String, JsonProcessorUtil.ProcessResult> numberMinusOneResults = indexResultsByPath(
+                            JsonProcessorUtil.processWithPath(request_data, "-1", isDeleteOrgin));
+                    Map<String, JsonProcessorUtil.ProcessResult> numberMinusZeroResults = indexResultsByPath(
+                            JsonProcessorUtil.processWithPath(request_data, "-0", isDeleteOrgin));
                     for (JsonProcessorUtil.ProcessResult pathResult : processResults.values()) {
                         if (isScanTaskCancelled()) {
                             return;
@@ -543,7 +538,7 @@ public class SqlUI extends AbstractScanUI {
 
                         // 数字型盲注：仅对原始值为整数的叶子探测（变异保持 JSON 语法合法）。
                         // 引号型盲注已在上方复用单/双引号响应完成，不重复发请求。
-                        if (isBooleanBlind && !isWafProtected(logid, baseRequestResponse.getHttpService())
+                        if (!isWafProtected(logid, baseRequestResponse.getHttpService())
                                 && !isLocationConfirmed(logid, jsonLocation)
                                 && pathResult.getOriginalValue() != null
                                 && isIntegerParameter(pathResult.getOriginalValue())) {
@@ -663,10 +658,9 @@ public class SqlUI extends AbstractScanUI {
                     if (paraName == null || paraName.trim().isEmpty()) {
                         continue;
                     }
-                    // 布尔盲注探测（受 isBooleanBlind 总开关控制）：整数 Cookie 值先做数字型，再做引号型；
-                    // 复用 URL/BODY 的两套盲注探测函数，预算与该 Cookie 位置的 payload 检测共享。
+                    // 单/双引号和整数参数的 -1/-0 都是基础探测，始终执行；布尔盲注开关只控制三响应比对。
                     String cookieLocation = "cookie:" + paraName;
-                    if (isBooleanBlind && !isWafProtected(logid, baseRequestResponse.getHttpService())
+                    if (!isWafProtected(logid, baseRequestResponse.getHttpService())
                             && !isLocationConfirmed(logid, cookieLocation)) {
                         if (isIntegerParameter(paraValue)) {
                             checkNumberBasedBlind(logid, para, paraName, paraValue, url, originalLength, baselineResponseTime, originalRequestResponse);
@@ -1832,11 +1826,20 @@ public class SqlUI extends AbstractScanUI {
         SqlPayloadEntry entry = new SqlPayloadEntry(selectId, key, value, length, change, errkey, time, status, requestResponse);
 
         SwingUtilities.invokeLater(() -> {
-            synchronized (payloaddata2) {
-                payloaddata2.add(entry);
-                // 与 URL 列表同口径的容量上限，防长时间会话内存增长
-                if (payloaddata2.size() > MAX_LOG_ENTRIES) {
-                    payloaddata2.subList(0, payloaddata2.size() - MAX_LOG_ENTRIES).clear();
+            synchronized (payloaddata) {
+                synchronized (payloaddata2) {
+                    payloaddata2.add(entry);
+                    // 与 URL 列表同口径的容量上限，防长时间会话内存增长
+                    if (payloaddata2.size() > MAX_LOG_ENTRIES) {
+                        payloaddata2.subList(0, payloaddata2.size() - MAX_LOG_ENTRIES).clear();
+                    }
+                    // 当前选中的 URL 正在扫描时，新结果直接追加到右侧明细，不用重新点行
+                    if (entry.selectId == selectedUrlId) {
+                        payloaddata.add(entry);
+                        if (payloaddata.size() > MAX_LOG_ENTRIES) {
+                            payloaddata.subList(0, payloaddata.size() - MAX_LOG_ENTRIES).clear();
+                        }
+                    }
                 }
             }
             SqlUI ui = instance;
@@ -2045,25 +2048,27 @@ public class SqlUI extends AbstractScanUI {
         return sendRequest(service, request);
     }
 
-    /** Header 位置的数字/引号盲注探测：payload 写入目标 Header（不存在且开关允许时新增）。 */
+    /** Header 位置始终执行引号及整数 -1/-0 基础探测，布尔盲注开关只控制三响应比对。 */
     private static void checkHeaderBasedBlind(int logid, List<String> reqheaders, byte[] body, String location,
                                               String headerName, String originalHeaderValue, String url,
                                               long baselineResponseTime, IHttpRequestResponse originalRequestResponse,
                                               IHttpService service) {
-        if (!isBooleanBlind || isLocationConfirmed(logid, location) || isWafProtected(logid, service)) {
+        if (isLocationConfirmed(logid, location) || isWafProtected(logid, service)) {
             return;
         }
-        IHttpRequestResponse minusOne = sendHeaderProbe(logid, location, reqheaders, body,
-                headerName, originalHeaderValue, service, "-1");
-        if (isWafProtected(logid, service) || isScanTaskCancelled()) {
-            return;
-        }
-        IHttpRequestResponse minusZero = sendHeaderProbe(logid, location, reqheaders, body,
-                headerName, originalHeaderValue, service, "-0");
-        evaluateBlindPairAndReport(logid, location, headerName, url, originalRequestResponse,
-                minusOne, minusZero, I18nUtils.get("sql.blind.type.number"), baselineResponseTime);
-        if (isLocationConfirmed(logid, location) || isWafProtected(logid, service) || isScanTaskCancelled()) {
-            return;
+        if (isIntegerParameter(originalHeaderValue)) {
+            IHttpRequestResponse minusOne = sendHeaderProbe(logid, location, reqheaders, body,
+                    headerName, originalHeaderValue, service, "-1");
+            if (isWafProtected(logid, service) || isScanTaskCancelled()) {
+                return;
+            }
+            IHttpRequestResponse minusZero = sendHeaderProbe(logid, location, reqheaders, body,
+                    headerName, originalHeaderValue, service, "-0");
+            evaluateBlindPairAndReport(logid, location, headerName, url, originalRequestResponse,
+                    minusOne, minusZero, I18nUtils.get("sql.blind.type.number"), baselineResponseTime);
+            if (isLocationConfirmed(logid, location) || isWafProtected(logid, service) || isScanTaskCancelled()) {
+                return;
+            }
         }
         IHttpRequestResponse quote = sendHeaderProbe(logid, location, reqheaders, body,
                 headerName, originalHeaderValue, service, "'");
@@ -2333,6 +2338,7 @@ public class SqlUI extends AbstractScanUI {
             synchronized (payloaddata2) {
                 payloaddata2.clear();
             }
+            selectedUrlId = -1;
             resetAllCaches();
             if (requestEditor != null) requestEditor.setMessage(new byte[0], true);
             if (responseEditor != null) responseEditor.setMessage(new byte[0], false);
@@ -2604,49 +2610,48 @@ public class SqlUI extends AbstractScanUI {
             TableColumnModel columnModel = getColumnModel();
             columnModel.getColumn(0).setMaxWidth(50);
             columnModel.getColumn(1).setMaxWidth(100);
+            TableSelectionUtils.bindRowSelection(this, this::showUrlEntry);
         }
 
-        @Override
-        public void changeSelection(int rowIndex, int columnIndex, boolean toggle, boolean extend) {
-            // 如果表格已排序，需要将视图索引转换为模型索引
+        private void showUrlEntry(int rowIndex) {
             if (rowIndex < 0 || rowIndex >= getRowCount()) {
+                selectedUrlId = -1;
                 return;
             }
             int modelRow = getRowSorter() == null ? rowIndex : convertRowIndexToModel(rowIndex);
             SqlUIEntry logEntry;
             synchronized (urldata) {
                 if (modelRow < 0 || modelRow >= urldata.size()) {
+                    selectedUrlId = -1;
                     return;
                 }
                 logEntry = urldata.get(modelRow);
             }
             if (logEntry.requestResponse == null) {
+                selectedUrlId = -1;
                 return;
             }
-            int select_id = logEntry.id;
+            int selectId = logEntry.id;
+            selectedUrlId = selectId;
             synchronized (payloaddata) {
                 payloaddata.clear();
                 synchronized (payloaddata2) {
                     for (SqlPayloadEntry payloadEntry : payloaddata2) {
-                        if (payloadEntry.selectId == select_id) {
+                        if (payloadEntry.selectId == selectId) {
                             payloaddata.add(payloadEntry);
                         }
                     }
                 }
             }
+            currentlyDisplayedItem = logEntry.requestResponse;
             refreshTableModel(payloadtable);
             if (requestEditor != null) {
                 requestEditor.setMessage(logEntry.requestResponse.getRequest(), true);
             }
             if (responseEditor != null) {
-                if (logEntry.requestResponse.getResponse() == null) {
-                    responseEditor.setMessage(new byte[0], false);
-                } else {
-                    responseEditor.setMessage(logEntry.requestResponse.getResponse(), false);
-                }
+                responseEditor.setMessage(logEntry.requestResponse.getResponse() == null
+                        ? new byte[0] : logEntry.requestResponse.getResponse(), false);
             }
-            currentlyDisplayedItem = logEntry.requestResponse;
-            super.changeSelection(rowIndex, columnIndex, toggle, extend);
         }
     }
 
@@ -2660,11 +2665,10 @@ public class SqlUI extends AbstractScanUI {
             columnModel.getColumn(0).setMaxWidth(110);
             columnModel.getColumn(6).setMinWidth(80);
             columnModel.getColumn(6).setMaxWidth(90);
+            TableSelectionUtils.bindRowSelection(this, this::showPayloadEntry);
         }
 
-        @Override
-        public void changeSelection(int rowIndex, int columnIndex, boolean toggle, boolean extend) {
-
+        private void showPayloadEntry(int rowIndex) {
             if (rowIndex < 0 || rowIndex >= getRowCount()) {
                 return;
             }
@@ -2679,18 +2683,14 @@ public class SqlUI extends AbstractScanUI {
             if (dataEntry.requestResponse == null) {
                 return;
             }
+            currentlyDisplayedItem = dataEntry.requestResponse;
             if (requestEditor != null) {
                 requestEditor.setMessage(dataEntry.requestResponse.getRequest(), true);
             }
             if (responseEditor != null) {
-                if (dataEntry.requestResponse.getResponse() == null) {
-                    responseEditor.setMessage(new byte[0], false);
-                } else {
-                    responseEditor.setMessage(dataEntry.requestResponse.getResponse(), false);
-                }
+                responseEditor.setMessage(dataEntry.requestResponse.getResponse() == null
+                        ? new byte[0] : dataEntry.requestResponse.getResponse(), false);
             }
-            currentlyDisplayedItem = dataEntry.requestResponse;
-            super.changeSelection(rowIndex, columnIndex, toggle, extend);
         }
     }
 
